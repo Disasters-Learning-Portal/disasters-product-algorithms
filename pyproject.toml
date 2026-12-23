@@ -78,6 +78,7 @@ include = ["landsat*", "sentinel2*", "satellogic*", "skysat*", "umbra*", "capell
 [tool.setuptools.package-data]
 sentinel2 = ["algorithms-sentinel2.json"]
 landsat = ["algorithms-landsat.json"]
+shared_utils = ["color_profiles/*.json"]
 
 # NOTE: Black Marble is NOT part of this package. The VEDA Black Marble nighttime-lights
 # pipeline lives in its own upstream repo (github.com/NASA-IMPACT/veda-black-marble) and is

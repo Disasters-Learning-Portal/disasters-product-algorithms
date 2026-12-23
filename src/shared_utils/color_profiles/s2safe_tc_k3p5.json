@@ -1,0 +1,136 @@
+{
+  "cip_version": "0.1",
+  "id": "s2safe_tc_k3p5",
+  "title": "Sentinel-2 .SAFE true color with Rayleigh correction, Brightness 3.5 (Disasters production)",
+  "product_type": "composite",
+  "provenance": {
+    "code": "sentinel2_functions.gen_rgb",
+    "ref": "disasters-product-algorithms/src/sentinel2/sentinel2_functions.py:57-119,186-227,229-297,397-438",
+    "commit": "1ed8a93e996fc1d91c99a82b1bc34db5c87d616b",
+    "status": "verified",
+    "notes": [
+      "0-DN parity: tests/test_parity.py case s2safe_tc_k3p5 (production gen_true_color(rayleigh=True) with pyspectral and its cached LUTs; the reference records production's per-band offsets).",
+      "The DN->reflectance conversion is the chain's first op, not inputs[].scale/offset, because production computes (DN + offset)/Q in float32; DN*1e-4 - 0.1 rounds differently at 5 of 65536 DN values.",
+      "If pyspectral is not importable, production prints an error, subtracts 0 and stays in float32 with Brightness 3.5; this recipe models the pyspectral path."
+    ],
+    "resolved_by": "rayleigh = [-ray_B04, -ray_B03, -ray_B02], ray = 0.01*pyspectral Rayleigh('Sentinel-2A', 'msi').get_reflectance(mean sun zenith, mean view zenith, |sun az - view az|, band) from the granule MTD_TL.xml (get_rayleigh_correction); production does not record it"
+  },
+  "inputs": [
+    {
+      "name": "red",
+      "asset": "B04",
+      "common_name": "red",
+      "center_wavelength": 0.665,
+      "quantity": "surface_reflectance",
+      "units": "1",
+      "processing_level": "BOA",
+      "scale": 0.0001,
+      "offset": -0.1,
+      "dn_convention": "ESA L2A: rho = (DN + BOA_ADD_OFFSET) / BOA_QUANTIFICATION_VALUE, both read per product from MTD_MSIL2A.xml (get_radiometric_scaling). This recipe is processing baseline >= 04.00: offset -1000, Q 10000. For older products the offset is 0 and chain[0] becomes linear(lo=0, hi=10000).",
+      "nodata": 0,
+      "native_gsd": 10,
+      "dtype": "uint16"
+    },
+    {
+      "name": "green",
+      "asset": "B03",
+      "common_name": "green",
+      "center_wavelength": 0.56,
+      "quantity": "surface_reflectance",
+      "units": "1",
+      "processing_level": "BOA",
+      "scale": 0.0001,
+      "offset": -0.1,
+      "dn_convention": "ESA L2A: rho = (DN + BOA_ADD_OFFSET) / BOA_QUANTIFICATION_VALUE, both read per product from MTD_MSIL2A.xml (get_radiometric_scaling). This recipe is processing baseline >= 04.00: offset -1000, Q 10000. For older products the offset is 0 and chain[0] becomes linear(lo=0, hi=10000).",
+      "nodata": 0,
+      "native_gsd": 10,
+      "dtype": "uint16"
+    },
+    {
+      "name": "blue",
+      "asset": "B02",
+      "common_name": "blue",
+      "center_wavelength": 0.49,
+      "quantity": "surface_reflectance",
+      "units": "1",
+      "processing_level": "BOA",
+      "scale": 0.0001,
+      "offset": -0.1,
+      "dn_convention": "ESA L2A: rho = (DN + BOA_ADD_OFFSET) / BOA_QUANTIFICATION_VALUE, both read per product from MTD_MSIL2A.xml (get_radiometric_scaling). This recipe is processing baseline >= 04.00: offset -1000, Q 10000. For older products the offset is 0 and chain[0] becomes linear(lo=0, hi=10000).",
+      "nodata": 0,
+      "native_gsd": 10,
+      "dtype": "uint16"
+    }
+  ],
+  "input_domain": "dn",
+  "expression": null,
+  "channels": [
+    "red",
+    "green",
+    "blue"
+  ],
+  "compute_dtype": "float32",
+  "chain": [
+    {
+      "op": "linear",
+      "lo": 1000,
+      "hi": 11000,
+      "note": "dn_to_reflectance: (DN + -1000) / 10000 in float32. Production maps DN 0 to NaN then nan_to_num 0.0; here DN 0 gives -0.1, the same 0.0 after the clip"
+    },
+    {
+      "op": "affine",
+      "a": 1,
+      "b": "resolved:rayleigh",
+      "compute_dtype": "float64",
+      "note": "b = -0.01*pyspectral Rayleigh reflectance per band (Sentinel-2A msi LUT, mean sun/view angles from the granule MTD_TL.xml), i.e. resolved['rayleigh'] = [-ray_B04, -ray_B03, -ray_B02]. Scene geometry dependent and not recorded by production. pyspectral returns a float64 numpy scalar, so `b - ray` promotes the float32 reflectance to float64 (NEP 50): this op and the following ones compute in float64."
+    },
+    {
+      "op": "clip",
+      "lo": 0,
+      "hi": 1,
+      "compute_dtype": "float64",
+      "note": "np.clip(b, 0, 1)"
+    },
+    {
+      "op": "linear",
+      "lo": 0.04,
+      "hi": 1,
+      "out_max": 255,
+      "compute_dtype": "float64",
+      "note": "((b - 0.04) / (1 - 0.04)) * 255"
+    },
+    {
+      "op": "quantize",
+      "mode": "floor",
+      "lo": 0,
+      "hi": 255,
+      "note": "np.clip(..., 0, 255) then uint8 assignment (truncation)"
+    },
+    {
+      "op": "pil_brightness",
+      "k": 3.5,
+      "note": "ImageEnhance.Brightness(rgb).enhance(3.5)"
+    }
+  ],
+  "scene_adaptive": true,
+  "resolved": {},
+  "alpha": {
+    "semantics": "nodata_mask",
+    "mask_combine": "any",
+    "nodata_rgb": [
+      0,
+      0,
+      0
+    ],
+    "table": {
+      "0": "nodata: any of the three bands is DN 0 (NaN reflectance); RGB set to 0",
+      "255": "valid"
+    }
+  },
+  "encoding": {
+    "format": "gtiff",
+    "lossless": true,
+    "dtype": "uint8",
+    "notes": "RGB + alpha GeoTIFF (dump_geotiff_rgb)"
+  }
+}

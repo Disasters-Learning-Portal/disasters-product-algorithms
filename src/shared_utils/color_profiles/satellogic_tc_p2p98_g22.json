@@ -1,0 +1,127 @@
+{
+  "cip_version": "0.1",
+  "id": "satellogic_tc_p2p98_g22",
+  "title": "Satellogic true color, per-band 2-98% stretch + gamma 2.2 (Disasters production)",
+  "product_type": "composite",
+  "provenance": {
+    "code": "satellogic_v2.genTrueColor (load_reflectance_band, normalize_band, apply_gamma)",
+    "ref": "disasters-product-algorithms/src/satellogic/satellogic_v2.py:366-420,574-611",
+    "commit": "1ed8a93e996fc1d91c99a82b1bc34db5c87d616b",
+    "status": "verified",
+    "resolved_by": "percentiles = per band np.percentile(valid, 2|98) of the clipped float32 reflectance, valid = DN != 0 of that band; [null, null] for a band without valid pixels; production does not record them",
+    "notes": [
+      "normalize_band returns zeros when a band has no valid pixel or hi <= lo: modeled by percentile_stretch (v = 0 for such a channel). 0-DN parity cases satellogic_tc_p2p98_g22_degenerate (P2 == P98) and _emptyband (all DN 0; every pixel alpha 0).",
+      "L1B scenes add a 1/cos(sun zenith) step (maybe_correct); this recipe is L1D.",
+      "apply_gamma's np.clip(img, 0, 1) is a no-op after normalize_band's clip and is omitted."
+    ]
+  },
+  "inputs": [
+    {
+      "name": "red",
+      "asset": "analytic",
+      "bidx": 3,
+      "common_name": "red",
+      "center_wavelength": 0.64,
+      "quantity": "toa_reflectance",
+      "units": "1",
+      "processing_level": "TOA",
+      "scale": 0.0001,
+      "offset": 0,
+      "dn_convention": "Satellogic L1D TOA (_TOA_0.tif / _analytic.tif) uint16; reflectance = DN * radiometric_scale_factor from the scene metadata JSON, default 0.0001 (DEFAULT_SCALE_FACTOR). L1D band order blue=1, green=2, red=3, nir=4.",
+      "nodata": 0,
+      "dtype": "uint16"
+    },
+    {
+      "name": "green",
+      "asset": "analytic",
+      "bidx": 2,
+      "common_name": "green",
+      "center_wavelength": 0.545,
+      "quantity": "toa_reflectance",
+      "units": "1",
+      "processing_level": "TOA",
+      "scale": 0.0001,
+      "offset": 0,
+      "dn_convention": "Satellogic L1D TOA (_TOA_0.tif / _analytic.tif) uint16; reflectance = DN * radiometric_scale_factor from the scene metadata JSON, default 0.0001 (DEFAULT_SCALE_FACTOR). L1D band order blue=1, green=2, red=3, nir=4.",
+      "nodata": 0,
+      "dtype": "uint16"
+    },
+    {
+      "name": "blue",
+      "asset": "analytic",
+      "bidx": 1,
+      "common_name": "blue",
+      "center_wavelength": 0.48,
+      "quantity": "toa_reflectance",
+      "units": "1",
+      "processing_level": "TOA",
+      "scale": 0.0001,
+      "offset": 0,
+      "dn_convention": "Satellogic L1D TOA (_TOA_0.tif / _analytic.tif) uint16; reflectance = DN * radiometric_scale_factor from the scene metadata JSON, default 0.0001 (DEFAULT_SCALE_FACTOR). L1D band order blue=1, green=2, red=3, nir=4.",
+      "nodata": 0,
+      "dtype": "uint16"
+    }
+  ],
+  "input_domain": "physical",
+  "expression": null,
+  "channels": [
+    "red",
+    "green",
+    "blue"
+  ],
+  "compute_dtype": "float32",
+  "chain": [
+    {
+      "op": "clip",
+      "lo": 0,
+      "hi": 1,
+      "note": "load_reflectance_band: np.clip(arr, 0, 1)"
+    },
+    {
+      "op": "percentile_stretch",
+      "p_lo": 2,
+      "p_hi": 98,
+      "note": "normalize_band: (band - lo) / (hi - lo); zeros if hi <= lo or no valid pixel"
+    },
+    {
+      "op": "clip",
+      "lo": 0,
+      "hi": 1,
+      "note": "normalize_band: np.clip(..., 0, 1)"
+    },
+    {
+      "op": "power",
+      "g": 0.45454545454545453,
+      "note": "apply_gamma: np.power(x, 1.0 / 2.2)"
+    },
+    {
+      "op": "affine",
+      "a": 255,
+      "b": 0,
+      "note": "out_img * 255"
+    },
+    {
+      "op": "quantize",
+      "mode": "floor",
+      "lo": 0,
+      "hi": 255,
+      "note": ".astype(np.uint8) truncation"
+    }
+  ],
+  "scene_adaptive": true,
+  "resolved": {},
+  "alpha": {
+    "semantics": "nodata_mask",
+    "mask_combine": "any",
+    "table": {
+      "0": "nodata: any of R,G,B is DN 0 (the RGB under it keeps the other bands' values)",
+      "255": "valid"
+    }
+  },
+  "encoding": {
+    "format": "gtiff",
+    "lossless": true,
+    "dtype": "uint8",
+    "notes": "RGB + alpha GeoTIFF (dump_geotiff_rgb)"
+  }
+}

@@ -1,0 +1,122 @@
+{
+  "cip_version": "0.1",
+  "id": "s2safe_natural_k2",
+  "title": "Sentinel-2 .SAFE 'natural color' = B11/B8A/B04 at 20 m, Brightness 2 (Disasters production)",
+  "product_type": "composite",
+  "provenance": {
+    "code": "sentinel2_functions.gen_rgb",
+    "ref": "disasters-product-algorithms/src/sentinel2/sentinel2_functions.py:57-119,229-297,440-475",
+    "commit": "1ed8a93e996fc1d91c99a82b1bc34db5c87d616b",
+    "status": "verified",
+    "notes": "The DN->reflectance conversion is the chain's first op, not inputs[].scale/offset, because production computes (DN + offset)/Q in float32; DN*1e-4 - 0.1 rounds differently at 5 of 65536 DN values."
+  },
+  "inputs": [
+    {
+      "name": "swir16",
+      "asset": "B11",
+      "common_name": "swir16",
+      "center_wavelength": 1.61,
+      "quantity": "surface_reflectance",
+      "units": "1",
+      "processing_level": "BOA",
+      "scale": 0.0001,
+      "offset": -0.1,
+      "dn_convention": "ESA L2A: rho = (DN + BOA_ADD_OFFSET) / BOA_QUANTIFICATION_VALUE, both read per product from MTD_MSIL2A.xml (get_radiometric_scaling). This recipe is processing baseline >= 04.00: offset -1000, Q 10000. For older products the offset is 0 and chain[0] becomes linear(lo=0, hi=10000).",
+      "nodata": 0,
+      "native_gsd": 20,
+      "dtype": "uint16"
+    },
+    {
+      "name": "nir08",
+      "asset": "B8A",
+      "common_name": "nir08",
+      "center_wavelength": 0.865,
+      "quantity": "surface_reflectance",
+      "units": "1",
+      "processing_level": "BOA",
+      "scale": 0.0001,
+      "offset": -0.1,
+      "dn_convention": "ESA L2A: rho = (DN + BOA_ADD_OFFSET) / BOA_QUANTIFICATION_VALUE, both read per product from MTD_MSIL2A.xml (get_radiometric_scaling). This recipe is processing baseline >= 04.00: offset -1000, Q 10000. For older products the offset is 0 and chain[0] becomes linear(lo=0, hi=10000).",
+      "nodata": 0,
+      "native_gsd": 20,
+      "dtype": "uint16"
+    },
+    {
+      "name": "red",
+      "asset": "B04",
+      "common_name": "red",
+      "center_wavelength": 0.665,
+      "quantity": "surface_reflectance",
+      "units": "1",
+      "processing_level": "BOA",
+      "scale": 0.0001,
+      "offset": -0.1,
+      "dn_convention": "ESA L2A: rho = (DN + BOA_ADD_OFFSET) / BOA_QUANTIFICATION_VALUE, both read per product from MTD_MSIL2A.xml (get_radiometric_scaling). This recipe is processing baseline >= 04.00: offset -1000, Q 10000. For older products the offset is 0 and chain[0] becomes linear(lo=0, hi=10000).",
+      "nodata": 0,
+      "native_gsd": 20,
+      "dtype": "uint16"
+    }
+  ],
+  "input_domain": "dn",
+  "expression": null,
+  "channels": [
+    "swir16",
+    "nir08",
+    "red"
+  ],
+  "compute_dtype": "float32",
+  "chain": [
+    {
+      "op": "linear",
+      "lo": 1000,
+      "hi": 11000,
+      "note": "dn_to_reflectance: (DN + -1000) / 10000 in float32. Production maps DN 0 to NaN then nan_to_num 0.0; here DN 0 gives -0.1, the same 0.0 after the clip"
+    },
+    {
+      "op": "clip",
+      "lo": 0,
+      "hi": 1,
+      "note": "np.clip(b, 0, 1)"
+    },
+    {
+      "op": "linear",
+      "lo": 0.04,
+      "hi": 1,
+      "out_max": 255,
+      "note": "((b - 0.04) / (1 - 0.04)) * 255"
+    },
+    {
+      "op": "quantize",
+      "mode": "floor",
+      "lo": 0,
+      "hi": 255,
+      "note": "np.clip(..., 0, 255) then uint8 assignment (truncation)"
+    },
+    {
+      "op": "pil_brightness",
+      "k": 2,
+      "note": "ImageEnhance.Brightness(rgb).enhance(2)"
+    }
+  ],
+  "scene_adaptive": false,
+  "resolved": {},
+  "alpha": {
+    "semantics": "nodata_mask",
+    "mask_combine": "any",
+    "nodata_rgb": [
+      0,
+      0,
+      0
+    ],
+    "table": {
+      "0": "nodata: any of the three bands is DN 0 (NaN reflectance); RGB set to 0",
+      "255": "valid"
+    }
+  },
+  "encoding": {
+    "format": "gtiff",
+    "lossless": true,
+    "dtype": "uint8",
+    "notes": "RGB + alpha GeoTIFF (dump_geotiff_rgb)"
+  }
+}

@@ -1,0 +1,156 @@
+{
+  "cip_version": "0.1",
+  "id": "landsat_natural",
+  "title": "Landsat 8/9 'natural color' = SWIR1/NIR/Red (Disasters production)",
+  "product_type": "composite",
+  "provenance": {
+    "code": "landsat89_functions.genNaturalColor + bytescale",
+    "ref": "disasters-product-algorithms/src/landsat/landsat89_functions.py:102-115,589-690",
+    "commit": "1ed8a93e996fc1d91c99a82b1bc34db5c87d616b",
+    "resolved_by": "luma_mean = int(mean(L)+0.5) of the whole 8-bit image entering PIL Contrast, fill pixels included (PIL ImageEnhance.Contrast); production does not record it",
+    "status": "verified"
+  },
+  "inputs": [
+    {
+      "name": "swir16",
+      "asset": "swir16",
+      "common_name": "swir16",
+      "center_wavelength": 1.61,
+      "quantity": "surface_reflectance",
+      "units": "1",
+      "processing_level": "BOA",
+      "scale": 2.75e-05,
+      "offset": -0.2,
+      "dn_convention": "USGS Collection 2 L2SP: rho = DN*2.75e-5 - 0.2 (MTL LEVEL2_SURFACE_REFLECTANCE_PARAMETERS REFLECTANCE_MULT/ADD_BAND_n, read per scene by getReflectanceConstants); L2 has no sun-angle step (normalizeSunAngle is a no-op for level 2)",
+      "nodata": 0,
+      "valid_range": [
+        7.499999999993623e-06,
+        0.9999900000000002
+      ],
+      "native_gsd": 30,
+      "dtype": "uint16"
+    },
+    {
+      "name": "nir08",
+      "asset": "nir08",
+      "common_name": "nir08",
+      "center_wavelength": 0.865,
+      "quantity": "surface_reflectance",
+      "units": "1",
+      "processing_level": "BOA",
+      "scale": 2.75e-05,
+      "offset": -0.2,
+      "dn_convention": "USGS Collection 2 L2SP: rho = DN*2.75e-5 - 0.2 (MTL LEVEL2_SURFACE_REFLECTANCE_PARAMETERS REFLECTANCE_MULT/ADD_BAND_n, read per scene by getReflectanceConstants); L2 has no sun-angle step (normalizeSunAngle is a no-op for level 2)",
+      "nodata": 0,
+      "valid_range": [
+        7.499999999993623e-06,
+        0.9999900000000002
+      ],
+      "native_gsd": 30,
+      "dtype": "uint16"
+    },
+    {
+      "name": "red",
+      "asset": "red",
+      "common_name": "red",
+      "center_wavelength": 0.655,
+      "quantity": "surface_reflectance",
+      "units": "1",
+      "processing_level": "BOA",
+      "scale": 2.75e-05,
+      "offset": -0.2,
+      "dn_convention": "USGS Collection 2 L2SP: rho = DN*2.75e-5 - 0.2 (MTL LEVEL2_SURFACE_REFLECTANCE_PARAMETERS REFLECTANCE_MULT/ADD_BAND_n, read per scene by getReflectanceConstants); L2 has no sun-angle step (normalizeSunAngle is a no-op for level 2)",
+      "nodata": 0,
+      "valid_range": [
+        7.499999999993623e-06,
+        0.9999900000000002
+      ],
+      "native_gsd": 30,
+      "dtype": "uint16"
+    },
+    {
+      "name": "qa_pixel",
+      "asset": "qa_pixel",
+      "quantity": "qa_bitmask",
+      "units": null,
+      "processing_level": "class",
+      "scale": null,
+      "offset": null,
+      "nodata": 1,
+      "dtype": "uint16",
+      "dn_convention": "QA_PIXEL == 1 is fill (bit 0 set, no other bit); production masks np.where(qa == 1)"
+    }
+  ],
+  "input_domain": "physical",
+  "expression": null,
+  "channels": [
+    "swir16",
+    "nir08",
+    "red"
+  ],
+  "compute_dtype": "float64",
+  "chain": [
+    {
+      "op": "clip",
+      "lo": 0,
+      "hi": 1,
+      "note": "np.clip(b, 0.0, 1.0)"
+    },
+    {
+      "op": "power",
+      "g": 0.5,
+      "note": "np.sqrt"
+    },
+    {
+      "op": "clip",
+      "lo": 0,
+      "hi": 1,
+      "note": "bytescale clip (no-op after sqrt; kept literal)"
+    },
+    {
+      "op": "affine",
+      "a": 254,
+      "b": 1,
+      "note": "bytescale(low=1, high=255)"
+    },
+    {
+      "op": "quantize",
+      "mode": "floor",
+      "lo": 0,
+      "hi": 255,
+      "note": "np.uint8 truncation"
+    },
+    {
+      "op": "pil_contrast",
+      "k": 1.5,
+      "mean": "scene_luma",
+      "note": "ImageEnhance.Contrast(rgb).enhance(1.5)"
+    },
+    {
+      "op": "clip",
+      "lo": 1,
+      "hi": 255,
+      "note": "np.clip(r, 1, 255)"
+    }
+  ],
+  "scene_adaptive": true,
+  "resolved": {},
+  "alpha": {
+    "semantics": "nodata_in_rgb",
+    "source": "qa_pixel",
+    "nodata_rgb": [
+      0,
+      0,
+      0
+    ],
+    "table": {
+      "255": "no alpha band; RGB (0,0,0) = QA fill (valid pixels are clipped to >= 1)"
+    }
+  },
+  "encoding": {
+    "format": "gtiff",
+    "lossless": true,
+    "dtype": "uint8",
+    "notes": "3-band uint8 GeoTIFF; downstream COG uses ZSTD (shared_utils/gdal_cog_processor.py)"
+  }
+}

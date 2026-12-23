@@ -19,6 +19,7 @@ from pathlib import Path
 from sentinel2.sentinel2_functions import *
 from shared_utils.cog_utils import convert_to_cog, rename_with_event, get_final_filename
 from shared_utils.cog_metadata import load_metadata_json
+from shared_utils import color_profile
 from shared_utils.product_paths import (
     is_cloud_mask_dir,
     is_composite_dir,
@@ -398,6 +399,7 @@ else:
             # produce true color image
             print('\n* Processing true color')
             gen_true_color(ddir, prod_name, level, None, ray)
+            color_profile.stamp(prod_name, 'sentinel2', 'trueColor', level)
 
             # Convert to COG (default) and optionally rename with event
             # Skip COG conversion if merging - will convert merged file instead
@@ -450,6 +452,7 @@ else:
             # produce natural color image
             print('\n* Processing natural color')
             gen_natural_color(ddir, prod_name, level, None, ray)
+            color_profile.stamp(prod_name, 'sentinel2', 'naturalColor', level)
 
             # Convert to COG (default) and optionally rename with event
             # Skip COG conversion if merging - will convert merged file instead
@@ -924,6 +927,7 @@ else:
         # merge products of the same date
         print(f'Merging: {prod_dir} (Masking: {mask_status})')
         merged_file = s2_merge(prod_dir, mask_status)
+        color_profile.stamp_merged(merged_file, prod_dir)
 
         # Convert merged file to COG and optionally rename with event
         if not args.tif_only:

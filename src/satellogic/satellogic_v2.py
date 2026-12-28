@@ -9,6 +9,7 @@ import json
 from shared_utils.s3utils import *
 from shared_utils.geotools import *
 from shared_utils.product_paths import product_output_dir
+from shared_utils import color_profile
 
 # Constants
 DEFAULT_SCALE_FACTOR = 0.0001
@@ -397,14 +398,29 @@ def apply_mask(arrays, cloud):
 
 
 # Normalizing the bands for composite imagery
-def normalize_band(band, p_low=2, p_high=98):
+def percentile_bounds(band, p_low=2, p_high=98):
+    """The (lo, hi) stretch bounds of ``band`` over its finite samples, or None if it has none."""
     valid = band[np.isfinite(band)]
 
     if valid.size == 0:
+        return None
+
+    return np.percentile(valid, p_low), np.percentile(valid, p_high)
+
+
+def normalize_band(band, p_low=2, p_high=98, bounds=None):
+    """Stretch ``band`` to 0..1 between its percentile bounds.
+
+    Pass ``bounds`` (from ``percentile_bounds``) to reuse bounds the caller already
+    computed -- the true-colour composite records them in its colour profile.
+    """
+    if bounds is None:
+        bounds = percentile_bounds(band, p_low, p_high)
+
+    if bounds is None:
         return np.zeros_like(band)
 
-    lo = np.percentile(valid, p_low)
-    hi = np.percentile(valid, p_high)
+    lo, hi = bounds
 
     if hi <= lo:
         return np.zeros_like(band)
@@ -592,9 +608,10 @@ def genTrueColor(paths, meta, out="/tmp/s3_temp", gamma=2.2, download_dir="/tmp/
 
     # Always stretch: raw reflectance x 255 is near-black (land is ~0-0.3) and
     # the published COG is what VEDA renders, with no rescale (issue #132).
-    r = normalize_band(red)
-    g = normalize_band(green)
-    b = normalize_band(blue)
+    bounds = [percentile_bounds(x) for x in (red, green, blue)]
+    r = normalize_band(red, bounds=bounds[0])
+    g = normalize_band(green, bounds=bounds[1])
+    b = normalize_band(blue, bounds=bounds[2])
     rgb = apply_gamma(np.dstack([r, g, b]), gamma)
 
     # nan_to_num before the cast: NaN -> uint8 is undefined behavior.
@@ -608,7 +625,40 @@ def genTrueColor(paths, meta, out="/tmp/s3_temp", gamma=2.2, download_dir="/tmp/
         ds.GetProjection(), ds.GetGeoTransform(), alpha=alpha,
     )
 
+    _stamp_true_color(outfile, level, scale_factor, gamma, bounds)
+
     return outfile
+
+
+def _stamp_true_color(outfile, level, scale_factor, gamma, bounds):
+    """Record how this scene's true-colour composite was rendered (see shared_utils.color_profile).
+
+    The stretch is scene-adaptive -- the percentile bounds below are computed from
+    this scene and were never kept, so the colours could not be decoded. The scene's
+    own radiometric scale factor and the run's gamma are likewise per-run, not
+    the recipe's defaults, so both are written into the profile.
+    """
+    profile = color_profile.profile_for("satellogic", "truecolor", level)
+    if profile is None:
+        return color_profile.note_unregistered(outfile, "satellogic", "truecolor", level)
+
+    for inp in profile["inputs"]:
+        inp["scale"] = scale_factor
+
+    # apply_gamma is a no-op at gamma 1.0, so the recipe has no power op then.
+    if gamma == 1.0:
+        profile["chain"] = [op for op in profile["chain"] if op["op"] != "power"]
+    else:
+        for op in profile["chain"]:
+            if op["op"] == "power":
+                op["g"] = 1.0 / gamma
+
+    # Channel order is the recipe's (red, green, blue), as `bounds` is.
+    profile["resolved"] = {
+        "percentiles": [[float(bd[0]), float(bd[1])] if bd is not None else [None, None]
+                        for bd in bounds],
+    }
+    return color_profile.stamp_profile(outfile, profile)
 
 
 def gencolorIR(paths, meta, out="/tmp/s3_temp", gamma=2.2, download_dir="/tmp/s3_temp"):

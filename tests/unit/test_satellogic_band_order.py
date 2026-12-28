@@ -225,7 +225,7 @@ class TestProductsUseTheResolvedOrder:
         from satellogic import satellogic_v2
         from satellogic.satellogic_v2 import genTrueColor
 
-        monkeypatch.setattr(satellogic_v2, "normalize_band", lambda b: np.clip(b, 0, 1))
+        monkeypatch.setattr(satellogic_v2, "normalize_band", lambda b, bounds=None: np.clip(b, 0, 1))
         ds, out = patched("L1B", bands=self._distinct_bands())
         path = genTrueColor([IN_FILE], [], out, gamma=1.0)
 
@@ -238,7 +238,7 @@ class TestProductsUseTheResolvedOrder:
         from satellogic import satellogic_v2
         from satellogic.satellogic_v2 import genTrueColor
 
-        monkeypatch.setattr(satellogic_v2, "normalize_band", lambda b: np.clip(b, 0, 1))
+        monkeypatch.setattr(satellogic_v2, "normalize_band", lambda b, bounds=None: np.clip(b, 0, 1))
         ds, out = patched("L1D", bands=self._distinct_bands())
         path = genTrueColor([IN_FILE], [], out, gamma=1.0)
 

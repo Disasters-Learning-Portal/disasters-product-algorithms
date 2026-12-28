@@ -37,6 +37,8 @@ from rasterio.warp import calculate_default_transform, reproject
 from scipy.signal import medfilt2d
 from shapely.geometry import box
 
+from shared_utils import color_profile
+
 logging.getLogger("pyspectral.rsr_reader").setLevel(logging.ERROR)
 
 
@@ -2948,10 +2950,17 @@ def generate_index(
 # Composite processing
 # ---------------------------------------------------------------------
 
+# Display thresholds of the composite log stretch, in RAW stored DN. Named so the
+# colour profile stamped on each composite (stamp_composite_profile) reads the very
+# numbers the stretch used.
+COMPOSITE_LOG_LOW = 750
+COMPOSITE_LOG_HIGH = 7500
+
+
 def apply_log_scale(
     array,
-    low=750,
-    high=7500,
+    low=COMPOSITE_LOG_LOW,
+    high=COMPOSITE_LOG_HIGH,
     output_min=0,
     output_max=255,
 ):
@@ -3194,6 +3203,42 @@ def generate_composite(
     print(f"Generation completed: {outfile}")
 
     return outfile
+
+
+def stamp_composite_profile(path, items, algorithm, algorithm_name, cloud_mask=False):
+    """
+    Record how a finished composite (``path``, RGBA, per tile or merged) was rendered.
+
+    Call it AFTER finalize_composite_rgba and before the COG conversion: the RGBA
+    conversion and the merge write new files, which do not keep dataset tags.
+
+    Only Level-2A is described. A Level-1C composite also subtracts a per-scene
+    Rayleigh term (get_rayleigh_correction) that is not recorded, so a profile for it
+    would not be decodable; it gets a printed note instead.
+    """
+    levels = sorted({_get_sat_level_tile(item)[1] for item in items})
+
+    if levels != ["MSIL2A"]:
+        return color_profile.note_unregistered(
+            path, "sentinel2", algorithm_name, "/".join(levels)
+        )
+
+    return color_profile.stamp_log_composite(
+        path,
+        profile_id=f"sentinel2_odr_{algorithm_name}",
+        title=f"Sentinel-2 L2A {algorithm_name.replace('_', ' ')}, log stretch on raw DN (STAC/ODR)",
+        code="sentinel2_odr_functions.apply_log_scale + generate_composite + finalize_composite_rgba",
+        assets=algorithm["assets"],
+        items=items,
+        log_range=(COMPOSITE_LOG_LOW, COMPOSITE_LOG_HIGH),
+        gsd=algorithm.get("gsd"),
+        dn_convention=(
+            "Earth Search Sentinel-2 L2A raw DN. Processing baseline >= 04.00: "
+            "DN = 10000*rho + 1000; older baselines carry no offset. The item's own "
+            "raster:bands scale/offset is recorded in inputs[]."
+        ),
+        cloud_mask=cloud_mask,
+    )
 
 
 # ---------------------------------------------------------------------

@@ -38,6 +38,8 @@ import math
 import shutil
 import tempfile
 
+from shared_utils import color_profile
+
 # ---------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------
@@ -1576,3 +1578,27 @@ def generate_composite(
     print(f"Generation completed: {outfile}")
 
     return outfile
+
+
+def stamp_composite_profile(path, items, algorithm, algorithm_name, cloud_mask=False):
+    """
+    Record how a finished composite (``path``, RGBA, per scene or mosaic) was rendered.
+
+    Call it AFTER finalize_composite_rgba and before the COG conversion: the RGBA
+    conversion and the merge write new files, which do not keep dataset tags.
+    """
+    return color_profile.stamp_log_composite(
+        path,
+        profile_id=f"landsat_odr_{algorithm_name}",
+        title=f"Landsat 8/9 L2 {algorithm_name.replace('_', ' ')}, log stretch on raw DN (STAC/ODR)",
+        code="landsat_odr_functions.apply_log_scale + generate_composite + finalize_composite_rgba",
+        assets=algorithm["assets"],
+        items=items,
+        log_range=(COMPOSITE_LOG_LOW, COMPOSITE_LOG_HIGH),
+        gsd=algorithm.get("gsd"),
+        dn_convention=(
+            "USGS Collection 2 Level-2 surface reflectance: rho = DN*2.75e-5 - 0.2 "
+            "(the item's raster:bands scale/offset is recorded in inputs[])."
+        ),
+        cloud_mask=cloud_mask,
+    )

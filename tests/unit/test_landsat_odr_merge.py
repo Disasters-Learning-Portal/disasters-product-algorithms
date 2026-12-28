@@ -18,6 +18,7 @@ path + a gap in sensing time (group_by_acquisition).
 """
 
 import datetime as dt
+import json
 import sys
 
 import numpy as np
@@ -38,6 +39,12 @@ class FakeItem:
         self.id = item_id
         self.datetime = when
         self.properties = {"gsd": 30}
+        # The composite colour profile reads each band's scale/offset from the item.
+        self.assets = {
+            name: {"raster:bands": [{"scale": 2.75e-05, "offset": -0.2, "nodata": 0}],
+                   "eo:bands": [{"common_name": name, "center_wavelength": 0.6}]}
+            for name in ("red", "green", "blue")
+        }
 
 
 def _t(text):
@@ -418,6 +425,10 @@ def test_a_pass_that_changes_utm_zone_merges_with_its_cloud_mask(tmp_path, monke
     gray = (rgba[:3] == odr.CLOUD_GRAY).all(axis=0)
     assert gray.sum() > 0 and (rgba[3][gray] == 255).all()       # both clouds, opaque
     assert ((rgba[3] == 0) | (rgba[3] == 255)).all()
+    # The mosaic is a new file; it still carries the colour profile of how it was rendered.
+    from shared_utils import color_profile
+    pid, doc = color_profile.read_stamp(tmp_path / out[0])
+    assert pid == "landsat_odr_true_color" and "cloud" in json.loads(doc)["alpha"]["table"]["255"]
 
 
 # ---------------------------------------------------------------------------

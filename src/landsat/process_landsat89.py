@@ -22,7 +22,6 @@ from lxml import etree
 from landsat.landsat89_functions import *
 from shared_utils.cog_utils import convert_to_cog, rename_with_event, get_final_filename
 from shared_utils.cog_metadata import load_metadata_json
-from shared_utils import color_profile
 from shared_utils.product_paths import (
     is_cloud_mask_dir,
     is_index_dir,
@@ -357,7 +356,6 @@ if __name__ == "__main__":
                         # produce true color image
                         print('\n* Processing true color')
                         genTrueColor(b4_file, b3_file, b2_file, qa_file, sun_zen, prod_name, None)
-                        color_profile.stamp(prod_name, 'landsat', 'trueColor', getProcessingLevel(ddir))
 
                         # Convert to COG (default) and optionally rename with event
                         if not args.tif_only:
@@ -981,7 +979,6 @@ if __name__ == "__main__":
 
                 print(f'Merging: {prod_dir} (Masking: {mask_status})')
                 merged_file = ls_merge(prod_dir, mask_status)
-                color_profile.stamp_merged(merged_file, prod_dir)
 
                 # Convert merged file to COG (default) and optionally rename with event
                 if not args.tif_only:

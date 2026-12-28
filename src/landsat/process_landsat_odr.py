@@ -40,6 +40,7 @@ from landsat.landsat_odr_functions import (
     merge_products,
     search_landsat,
     finalize_composite_rgba,
+    stamp_composite_profile,
     CLOUD_GRAY,
     DEFAULT_ALGORITHM_FILE,
     LANDSAT_COLLECTION,
@@ -565,6 +566,7 @@ def _produce_cogs(
             variants.setdefault(variant, []).append((item, path))
 
         files_to_cog = []
+        items_of = {}
 
         for variant, group in variants.items():
 
@@ -633,9 +635,11 @@ def _produce_cogs(
                         os.remove(path)
 
                 files_to_cog.append(merged_path)
+                items_of[merged_path] = list(scenes)
 
     else:
         files_to_cog = [path for _, _, path in local_paths]
+        items_of = {path: [item] for _, item, path in local_paths}
 
         # Gray clouds and a transparent no-data edge, per scene.
         if algorithm_type == "composite":
@@ -649,6 +653,15 @@ def _produce_cogs(
                     ),
                     gray=CLOUD_GRAY,
                 )
+
+    # Record how each composite was rendered. After the last step that
+    # rewrites the file (RGBA conversion, merge), before the COG conversion,
+    # which carries the tags through.
+    if algorithm_type == "composite":
+        for outfile in files_to_cog:
+            stamp_composite_profile(
+                outfile, items_of[outfile], algorithm, args.product, args.cloud_mask
+            )
 
     # ---------------------------------------------------------------------
     # Convert to COG(s)

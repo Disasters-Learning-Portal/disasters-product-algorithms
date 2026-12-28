@@ -48,6 +48,7 @@ from sentinel2.sentinel2_odr_functions import (
     generate_cloud_mask,
     finalize_cloud_mask,
     finalize_composite_rgba,
+    stamp_composite_profile,
     CLOUD_MASK_NODATA,
     _build_output_filename,
     _nstd_variant_token,
@@ -730,6 +731,7 @@ def _produce_cogs(
             ).append((item, path))
 
         files_to_cog = []
+        items_of = {}
 
         for (acquisition, variant), group in sorted(
             groups.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")
@@ -802,9 +804,11 @@ def _produce_cogs(
                     os.remove(path)
 
             files_to_cog.append(merged_path)
+            items_of[merged_path] = list(items_sorted)
 
     else:
         files_to_cog = [path for _, _, path in local_paths]
+        items_of = {path: [item] for _, item, path in local_paths}
 
         if algorithm_type == "composite":
             for path in files_to_cog:
@@ -821,6 +825,15 @@ def _produce_cogs(
     if algorithm_type == "cloud_mask":
         for path in files_to_cog:
             finalize_cloud_mask(path)
+
+    # Record how each composite was rendered. After the last step that
+    # rewrites the file (RGBA conversion, merge), before the COG conversion,
+    # which carries the tags through.
+    if algorithm_type == "composite":
+        for outfile in files_to_cog:
+            stamp_composite_profile(
+                outfile, items_of[outfile], algorithm, args.product, args.cloud_mask
+            )
 
     # -----------------------------------------------------------------
     # Convert to COG(s)

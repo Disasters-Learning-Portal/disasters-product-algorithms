@@ -1,13 +1,15 @@
-"""Colour Interpretation Profiles: the shipped recipes, the stamping, and the wiring.
+"""Colour Interpretation Profiles: the registry, the stamping, the ODR composites and the wiring.
 
 A profile is only worth carrying if it (a) is the recipe the renderer really
 implements, (b) survives to the published COG, and (c) cannot be stamped
-half-complete. Fidelity to the renderer's pixels is proved in the research
-repository (0-DN parity against this code); these tests pin what this repository
-owns: the registry, the tags, the per-scene parameters and the call sites.
+half-complete. Fidelity to the renderer's pixels is proved against the research
+repository's forward model (see docs/COLOR_PROFILES.md); these tests pin what this
+repository owns: the registry, the tags, the constants the ODR profiles read, the
+per-scene parameters and the call sites.
 """
 
 import ast
+import datetime as dt
 import json
 import pathlib
 
@@ -60,22 +62,10 @@ class TestShippedProfiles:
             "profiles are absent on the hub and in the DPS image"
         )
 
-    def test_every_registered_profile_exists(self):
-        for key, pid in cp.PROFILE_FOR.items():
-            assert pid in SHIPPED, f"{key} -> {pid} has no file"
-
-    def test_every_shipped_profile_is_stamped_or_explained(self):
-        """A profile in the directory that nothing stamps must say why."""
-        registered = set(cp.PROFILE_FOR.values())
-        for pid in SHIPPED:
-            assert (pid in registered) != (pid in cp.NOT_YET_STAMPED), (
-                f"{pid}: register it or list it in NOT_YET_STAMPED, not both and not neither"
-            )
-
-    def test_unstamped_profiles_are_scene_adaptive(self):
-        """The only reason to withhold a profile is a per-scene value we do not record."""
-        for pid in cp.NOT_YET_STAMPED:
-            assert cp.load_profile(pid)["scene_adaptive"] is True, pid
+    def test_registry_and_directory_agree(self):
+        assert sorted(cp.PROFILE_FOR.values()) == SHIPPED, (
+            "a shipped profile nothing stamps is dead data; a registry entry without a file fails at run time"
+        )
 
     def test_registry_names_real_products(self):
         for sensor, product, _level in cp.PROFILE_FOR:
@@ -84,17 +74,23 @@ class TestShippedProfiles:
             )
 
     def test_load_returns_a_private_copy(self):
-        a = cp.load_profile("landsat_tc")
+        pid = SHIPPED[0]
+        a = cp.load_profile(pid)
         a["chain"].clear()
-        assert cp.load_profile("landsat_tc")["chain"], "mutating a loaded profile leaked into the cache"
+        assert cp.load_profile(pid)["chain"], "mutating a loaded profile leaked into the cache"
 
 
 class TestTags:
 
+    def _resolved(self):
+        profile = cp.load_profile("satellogic_tc_p2p98_g22")
+        profile["resolved"] = {"percentiles": [[0.1, 0.4]] * 3}
+        return profile
+
     def test_tags_carry_id_version_and_full_document(self):
-        profile = cp.load_profile("landsat_tc")
+        profile = self._resolved()
         tags = cp.profile_tags(profile)
-        assert tags["CIP_PROFILE"] == "landsat_tc"
+        assert tags["CIP_PROFILE"] == profile["id"]
         assert tags["CIP_VERSION"] == cp.CIP_VERSION
         assert json.loads(tags["CIP"]) == profile
 
@@ -104,81 +100,170 @@ class TestTags:
         with pytest.raises(ValueError, match="scene-adaptive"):
             cp.profile_tags(profile)
 
-    def test_scene_adaptive_profile_with_resolved_values_is_accepted(self):
-        profile = cp.load_profile("satellogic_tc_p2p98_g22")
-        profile["resolved"] = {"percentiles": [[0.1, 0.4]] * 3}
-        assert cp.profile_tags(profile)["CIP_PROFILE"] == profile["id"]
-
 
 class TestStamp:
-
-    def test_stamp_writes_the_registered_profile(self, tmp_path):
-        tif = _geotiff(tmp_path / "tc.tif")
-        assert cp.stamp(tif, "landsat", "trueColor", "2") == "landsat_tc"
-        pid, doc = cp.read_stamp(tif)
-        assert pid == "landsat_tc"
-        assert json.loads(doc) == cp.load_profile("landsat_tc")
-
-    def test_unregistered_level_is_reported_and_not_stamped(self, tmp_path, capsys):
-        """Landsat Level-1 divides by cos(sun zenith): the Level-2 recipe would be a near-miss."""
-        tif = _geotiff(tmp_path / "tc.tif")
-        assert cp.stamp(tif, "landsat", "trueColor", "1") is None
-        assert cp.read_stamp(tif) == (None, None)
-        assert "none registered" in capsys.readouterr().out
 
     @pytest.mark.parametrize("with_metadata", [False, True], ids=["gdalwarp+rio", "cog_translate"])
     def test_stamp_survives_convert_to_cog(self, tmp_path, with_metadata):
         """Both engine paths of convert_to_cog carry source tags, so stamping the intermediate suffices."""
         from shared_utils.cog_utils import convert_to_cog
 
+        profile = TestTags()._resolved()
         tif = _geotiff(tmp_path / "tc.tif")
-        cp.stamp(tif, "landsat", "trueColor", "2")
+        assert cp.stamp_profile(tif, profile) == profile["id"]
         cog = convert_to_cog(
             tif, nodata=False, dst_crs=None, compression="ZSTD", compression_level=9,
             metadata={"ACTIVATION_EVENT": "202601_Flood_TX"} if with_metadata else None,
         )
         with rasterio.open(cog) as src:
             tags = src.tags()
-        assert tags["CIP_PROFILE"] == "landsat_tc"
-        assert json.loads(tags["CIP"]) == cp.load_profile("landsat_tc")
+        assert tags["CIP_PROFILE"] == profile["id"]
+        assert json.loads(tags["CIP"]) == profile
+
+    def test_unregistered_level_is_reported_not_stamped(self, tmp_path, capsys):
+        tif = _geotiff(tmp_path / "tc.tif")
+        assert cp.profile_for("satellogic", "truecolor", "L1B") is None
+        assert cp.note_unregistered(tif, "satellogic", "truecolor", "L1B") is None
+        assert cp.read_stamp(tif) == (None, None)
+        assert "none registered" in capsys.readouterr().out
 
 
-class TestStampMerged:
+# ---------------------------------------------------------------------------
+# STAC/ODR composites
+# ---------------------------------------------------------------------------
 
-    def _scenes(self, tmp_path, ids):
-        for i, pid in enumerate(ids):
-            tif = _geotiff(tmp_path / f"scene{i}.tif")
-            if pid:
-                cp.stamp_profile(tif, cp.load_profile(pid))
-        return _geotiff(tmp_path / "x_merged_2026-01-01.tif")
+class Asset:
+    """A pystac-style asset: the fields live in `extra_fields`."""
 
-    def test_mosaic_inherits_the_profile_of_identical_inputs(self, tmp_path):
-        merged = self._scenes(tmp_path, ["landsat_tc", "landsat_tc"])
-        assert cp.stamp_merged(merged, str(tmp_path)) == "landsat_tc"
-        assert cp.read_stamp(merged)[0] == "landsat_tc"
+    def __init__(self, scale, offset, wavelength=0.6, name="band"):
+        self.extra_fields = {
+            "eo:bands": [{"common_name": name, "center_wavelength": wavelength}],
+            "raster:bands": [{"scale": scale, "offset": offset, "nodata": 0, "data_type": "uint16"}],
+        }
 
-    def test_unstamped_inputs_are_silent(self, tmp_path, capsys):
-        """An index directory has no profile; the merge loop calls this for every product."""
-        merged = self._scenes(tmp_path, [None, None])
-        capsys.readouterr()
-        assert cp.stamp_merged(merged, str(tmp_path)) is None
-        assert capsys.readouterr().out == ""
 
-    def test_mixed_inputs_are_not_stamped(self, tmp_path, capsys):
-        merged = self._scenes(tmp_path, ["landsat_tc", None])
-        assert cp.stamp_merged(merged, str(tmp_path)) is None
-        assert cp.read_stamp(merged) == (None, None)
-        assert "do not all carry the same profile" in capsys.readouterr().out
+class Item:
+    def __init__(self, item_id, assets):
+        self.id = item_id
+        self.assets = assets
+        self.properties = {}
+        self.datetime = dt.datetime(2025, 8, 13, tzinfo=dt.timezone.utc)
 
-    def test_scene_adaptive_profile_is_not_spread_over_a_mosaic(self, tmp_path, capsys):
-        """One scene's percentile bounds do not describe a mosaic of several scenes."""
-        profile = cp.load_profile("satellogic_tc_p2p98_g22")
-        profile["resolved"] = {"percentiles": [[0.1, 0.4]] * 3}
-        for i in range(2):
-            cp.stamp_profile(_geotiff(tmp_path / f"scene{i}.tif"), profile)
-        merged = _geotiff(tmp_path / "x_merged_2026-01-01.tif")
-        assert cp.stamp_merged(merged, str(tmp_path)) is None
-        assert "scene-adaptive" in capsys.readouterr().out
+
+def s2_item(offset=-0.1, item_id="S2C_T15TVG_20250813T170704_L2A"):
+    names = ("red", "green", "blue")
+    return Item(item_id, {n: Asset(0.0001, offset, name=n) for n in names})
+
+
+def landsat_item():
+    names = ("red", "green", "blue")
+    return Item("LC09_L2SP_022040_20240919_02_T1",
+                {n: Asset(2.75e-05, -0.2, name=n) for n in names})
+
+
+@pytest.fixture
+def s2():
+    pytest.importorskip("pystac_client")
+    from sentinel2 import sentinel2_odr_functions as odr
+    return odr, odr.get_algorithm(
+        "composite", "true_color", str(SRC / "sentinel2" / "algorithms-sentinel2.json"))
+
+
+@pytest.fixture
+def landsat():
+    pytest.importorskip("pystac_client")
+    from landsat import landsat_odr_functions as odr
+    return odr, odr.get_algorithm("composite", "true_color", odr.DEFAULT_ALGORITHM_FILE)
+
+
+def _stamped(tmp_path, odr, algorithm, items, cloud_mask=False, name="algo"):
+    tif = _geotiff(tmp_path / f"{name}.tif")
+    pid = odr.stamp_composite_profile(tif, items, algorithm, "true_color", cloud_mask)
+    return pid, cp.read_stamp(tif)[1]
+
+
+class TestOdrComposites:
+
+    def test_sentinel2_profile_reads_the_renderers_own_constants(self, tmp_path, s2):
+        odr, algorithm = s2
+        pid, doc = _stamped(tmp_path, odr, algorithm, [s2_item()])
+        profile = json.loads(doc)
+        assert pid == profile["id"] == "sentinel2_odr_true_color"
+        (stretch,) = [op for op in profile["chain"] if op["op"] == "log_stretch"]
+        assert (stretch["lo"], stretch["hi"]) == (odr.COMPOSITE_LOG_LOW, odr.COMPOSITE_LOG_HIGH)
+        assert profile["channels"] == algorithm["assets"], "output R, G, B order is the catalog's"
+
+    def test_landsat_profile_reads_the_renderers_own_constants(self, tmp_path, landsat):
+        odr, algorithm = landsat
+        pid, doc = _stamped(tmp_path, odr, algorithm, [landsat_item()])
+        profile = json.loads(doc)
+        assert pid == profile["id"] == "landsat_odr_true_color"
+        (stretch,) = [op for op in profile["chain"] if op["op"] == "log_stretch"]
+        assert (stretch["lo"], stretch["hi"]) == (odr.COMPOSITE_LOG_LOW, odr.COMPOSITE_LOG_HIGH)
+        assert {(i["scale"], i["offset"]) for i in profile["inputs"]} == {(2.75e-05, -0.2)}
+
+    def test_every_catalog_composite_gets_its_own_channels(self, tmp_path, s2):
+        """true_color, color_infrared, swir and natural_color differ only in which assets they read."""
+        odr, _ = s2
+        for product in ("true_color", "color_infrared", "swir", "natural_color"):
+            algorithm = odr.get_algorithm("composite", product, str(SRC / "sentinel2" / "algorithms-sentinel2.json"))
+            item = Item("S2C_T15TVG_20250813T170704_L2A",
+                        {a: Asset(0.0001, -0.1, name=a) for a in algorithm["assets"]})
+            tif = _geotiff(tmp_path / f"{product}.tif")
+            odr.stamp_composite_profile(tif, [item], algorithm, product)
+            profile = json.loads(cp.read_stamp(tif)[1])
+            assert profile["channels"] == algorithm["assets"]
+            assert profile["id"] == f"sentinel2_odr_{product}"
+
+    def test_offset_is_the_items_not_a_constant(self, tmp_path, s2):
+        """Processing baseline 03.00 publishes offset 0, 05.00 publishes -0.1: reading the wrong one
+        biases every decoded reflectance by 0.1."""
+        odr, algorithm = s2
+        _, doc = _stamped(tmp_path, odr, algorithm, [s2_item(offset=0)])
+        assert {i["offset"] for i in json.loads(doc)["inputs"]} == {0}
+
+    def test_mosaic_of_items_with_different_offsets_is_not_stamped(self, tmp_path, s2, capsys):
+        odr, algorithm = s2
+        items = [s2_item(offset=0, item_id="S2A_T15TVG_20250813T170704_L2A"),
+                 s2_item(offset=-0.1, item_id="S2C_T15TWG_20250813T170704_L2A")]
+        pid, doc = _stamped(tmp_path, odr, algorithm, items)
+        assert pid is None and doc is None
+        assert "differs across the items" in capsys.readouterr().out
+
+    def test_level_1c_is_not_stamped(self, tmp_path, s2, capsys):
+        """L1C subtracts a per-scene Rayleigh term that is not recorded."""
+        odr, algorithm = s2
+        pid, doc = _stamped(tmp_path, odr, algorithm, [s2_item(item_id="S2A_16SED_20260423_1_L1C")])
+        assert pid is None and doc is None
+        assert "none registered" in capsys.readouterr().out
+
+    def test_cloud_masked_product_says_what_opaque_gray_means(self, tmp_path, landsat):
+        odr, algorithm = landsat
+        _, plain = _stamped(tmp_path, odr, algorithm, [landsat_item()], name="plain")
+        _, masked = _stamped(tmp_path, odr, algorithm, [landsat_item()], cloud_mask=True, name="masked")
+        assert "cloud" not in json.loads(plain)["alpha"]["table"]["255"]
+        assert "cloud" in json.loads(masked)["alpha"]["table"]["255"]
+
+    def test_profile_survives_the_cog_conversion(self, tmp_path, landsat):
+        from shared_utils.cog_utils import convert_to_cog
+
+        odr, algorithm = landsat
+        tif = _geotiff(tmp_path / "scene.tif")
+        odr.stamp_composite_profile(tif, [landsat_item()], algorithm, "true_color")
+        cog = convert_to_cog(tif, nodata=False, dst_crs=None, compression="ZSTD", compression_level=9)
+        with rasterio.open(cog) as src:
+            assert src.tags()["CIP_PROFILE"] == "landsat_odr_true_color"
+
+    def test_rgba_conversion_drops_the_tags_so_stamping_must_follow_it(self, tmp_path, landsat):
+        """Why the CLIs stamp after finalize_composite_rgba and not inside generate_composite."""
+        odr, algorithm = landsat
+        rgb = tmp_path / "rgb.tif"
+        with rasterio.open(rgb, "w", driver="GTiff", count=3, dtype="uint8", height=8, width=8,
+                           crs="EPSG:32616", transform=rasterio.transform.from_origin(0, 0, 30, 30)) as dst:
+            dst.write(np.full((3, 8, 8), 7, "uint8"))
+            dst.update_tags(CIP_PROFILE="landsat_odr_true_color")
+        odr.finalize_composite_rgba(str(rgb), mask_paths=None, gray=odr.CLOUD_GRAY)
+        assert cp.read_stamp(rgb) == (None, None)
 
 
 class TestSatellogicTrueColor:
@@ -258,25 +343,19 @@ class TestSatellogicTrueColor:
 class TestCallSites:
     """The CLIs are scripts that cannot be imported, so pin their wiring from the AST."""
 
-    def _calls(self, relpath):
-        tree = ast.parse((SRC / relpath).read_text())
-        found = []
-        for node in ast.walk(tree):
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and isinstance(node.func.value, ast.Name) and node.func.value.id == "color_profile"):
-                found.append((node.lineno, node.func.attr,
-                              [a.value for a in node.args if isinstance(a, ast.Constant)]))
-        return [(attr, args) for _, attr, args in sorted(found)]
+    def _linenos(self, relpath):
+        calls = {}
+        for node in ast.walk(ast.parse((SRC / relpath).read_text())):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                calls.setdefault(node.func.id, []).append(node.lineno)
+        return calls
 
-    def test_landsat_stamps_true_color_and_its_mosaic(self):
-        assert self._calls("landsat/process_landsat89.py") == [
-            ("stamp", ["landsat", "trueColor"]),
-            ("stamp_merged", []),
-        ]
-
-    def test_sentinel2_stamps_true_and_natural_color_and_the_mosaic(self):
-        assert self._calls("sentinel2/process_sentinel2.py") == [
-            ("stamp", ["sentinel2", "trueColor"]),
-            ("stamp", ["sentinel2", "naturalColor"]),
-            ("stamp_merged", []),
-        ]
+    @pytest.mark.parametrize("relpath", ["landsat/process_landsat_odr.py",
+                                         "sentinel2/process_sentinel2_odr.py"])
+    def test_cli_stamps_once_after_the_last_rewrite_and_before_the_cog(self, relpath):
+        calls = self._linenos(relpath)
+        (stamp,) = calls["stamp_composite_profile"]
+        assert max(calls["finalize_composite_rgba"]) < stamp < min(calls["convert_to_cog"]), (
+            "the RGBA conversion and the merge rewrite the file and drop dataset tags; "
+            "convert_to_cog is what carries them to the COG"
+        )
